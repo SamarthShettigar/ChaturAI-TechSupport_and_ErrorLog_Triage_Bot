@@ -17,37 +17,28 @@ An L1 technical support and error-log triage assistant powered by **local dense 
 
 ---
 
-## How Does This Work?
+## Workflow
 
-```text
-User Query / .txt or .log Upload
-        │
-        ▼
-1. Greeting & Redaction Gate
-   ├── Greeting ("Hi", "Hello", ...) ──► Local welcome reply (no API calls)
-   └── Error / Log ──► Best-effort secret & email redaction
-        │
-        ▼
-2. Local Ticket Retrieval (Sentence Transformers + Signature Gate)
-   ├── Matches exact title / error signature (cosine distance ≤ 0.70)
-   │   or natural-language paraphrase (cosine distance ≤ 0.55)
-   └── No qualifying match ──► "No matching ticket found—escalate to L2."
-        │
-        ▼
-3. Official Documentation Retrieval via MCP
-   ├── learn.microsoft.com URLs ──► Microsoft Learn MCP (Streamable HTTP)
-   └── Other allowlisted URLs / fallback ──► Local FastMCP stdio server
-        │
-        ▼
-4. Grounded Response Generation (Groq)
-   └── Combines sanitized query + matched ticket + docs excerpt
-       ──► Outputs ### Cause, ### Fix, ### Next Step + Related Questions
+```mermaid
+flowchart TD
+    A["1. User Input (Text, Quick Card, or .txt/.log Upload)"] --> B{"2. Greeting Check"}
+    B -- "Yes" --> C["Return Local Welcome Message"]
+    B -- "No" --> D["3. Best-Effort Redaction (Secrets, Tokens, Emails)"]
+    D --> E["4. Signature / Paraphrase Gate + Sentence-Transformers Retrieval"]
+    E -- "No Qualified Ticket" --> F["Return: No matching ticket found—escalate to L2."]
+    E -- "Ticket Matched" --> G{"5. Documentation MCP Source"}
+    G -- "learn.microsoft.com" --> H["Microsoft Learn MCP (Streamable HTTP)"]
+    G -- "Other Allowlisted URL / Fallback" --> I["Local FastMCP Stdio Server"]
+    H --> J["6. Groq Triage (openai/gpt-oss-120b)"]
+    I --> J
+    J -- "Success" --> K["7. Render Cause / Fix / Next Step + Sources + Follow-ups"]
+    J -- "API Unavailable" --> L["7. Fallback to Local Ticket Resolution + Warning"]
 ```
 
-1. **Greeting & Redaction:** Simple greetings receive an instant local response. Error inputs pass through `redact()` to mask common secrets (`authorization`, `api_key`, `password`, `token`, `gsk_`/`sk-`/`tvly-` keys) and email addresses before retrieval or LLM inference.
-2. **Dense Vector + Signature Retrieval:** Ticket titles, aliases, and error messages are embedded locally using `sentence-transformers/all-MiniLM-L6-v2` (384-dimensional unit vectors stored in `ticket_index.json`). Retrieval requires both an explicit signature/paraphrase/title gate (plus HTTP context checks for HTTP status tickets) and a cosine distance check before selecting the closest ticket.
-3. **Allowlisted MCP Documentation Fetch:** For a matched ticket, the MCP client fetches an excerpt from that ticket's curated `Source` URL. Microsoft Learn URLs first query the remote Microsoft Learn MCP endpoint (`https://learn.microsoft.com/api/mcp`); other URLs (and Microsoft Learn fallbacks) run through the bundled local `FastMCP` stdio server (`final.py --docs-server`), which strictly enforces an HTTPS allowlist derived from `dataset/ticket_*.txt`.
-4. **Grounded Groq Triage:** Groq's `openai/gpt-oss-120b` receives only the sanitized query excerpt, the matched ticket, and the bounded documentation excerpt, returning **Cause**, **Fix**, and **Next Step** sections.
+1. **Input & Sanitization:** User pastes an error, clicks a quick-start card, or uploads a UTF-8 `.txt`/`.log` file (max 64 KB); greetings return immediately, and errors are scrubbed with `redact()`.
+2. **Local Ticket Matching:** `retrieve()` checks exact titles, regex error `Signatures`, and natural-language `PARAPHRASE_SIGNATURES` (with HTTP status context checks), then ranks candidates via `all-MiniLM-L6-v2` cosine distance (`<= 0.70` or `<= 0.55`). Out-of-scope queries escalate locally without external API calls.
+3. **Documentation Fetch (MCP):** Fetches a bounded excerpt from the matched ticket's `Source` URL via Microsoft Learn MCP (Streamable HTTP) or the bundled allowlisted `FastMCP` stdio server (`final.py --docs-server`).
+4. **Response & Fallbacks:** Groq formats the grounded **Cause**, **Fix**, and **Next Step** cards alongside documentation links, a copy button, and clickable follow-up questions—or falls back cleanly to the local ticket if Groq/MCP is unreachable.
 
 ---
 
