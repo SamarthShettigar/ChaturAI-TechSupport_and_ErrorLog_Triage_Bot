@@ -1,110 +1,144 @@
 # Chatur AI — Tech Support & Error-Log Triage Bot
 
-A student project built from the previously uploaded Streamlit chatbot. It uses **local retrieval-augmented generation (RAG)**, official documentation through actual MCP tool calls, and Groq's `openai/gpt-oss-120b`.
+An L1 technical support and error-log triage assistant powered by **local dense vector retrieval (RAG)**, **Model Context Protocol (MCP)** documentation fetching, and **Groq** (`openai/gpt-oss-120b`).
 
-## Architecture
-1. The user pastes a **sanitized** error log or message.
-2. Greeting messages receive a local greeting.
-3. The local TF-IDF vector index retrieves an eligible ticket by lowest cosine distance. Explicit error signatures (and HTTP-context checks for status codes) reject unrelated questions.
-4. If nothing qualifies, the app returns exactly:
-   **No matching ticket found—escalate to L2.**
-   No Groq or MCP requests are made in this case.
-5. For a qualified ticket, the MCP client fetches its curated official documentation URL. Microsoft Learn links first use the official remote Microsoft Learn MCP endpoint; other links use the included local MCP documentation server over stdio. That server fetches approved official websites only. If the remote Microsoft endpoint is unavailable, it also uses the local MCP server.
-6. Groq receives the selected ticket and a bounded documentation excerpt, plus a best-effort redacted excerpt of the user's query. It formats the response as Cause → Fix → Next Step.
-7. If the services are unavailable, the bot shows the local ticket resolution, with a visible warning and an honest source label. The app never calls arbitrary web search to bypass a failed ticket match.
+---
 
-This is a demonstration, not production incident management. All 20 tickets are synthetic examples; no real customer logs were used. The TF-IDF method is lexical vector retrieval (not neural semantic embeddings or ChromaDB), chosen for simple Python 3.13 installation and reproducible distance-based testing. It can miss paraphrases or misclassify logs with multiple errors. Review its evidence and escalate uncertain cases.
+## About the Project
 
-## Files
-| File | Purpose |
+**Chatur AI** helps developers and support engineers quickly diagnose software errors, API failures, database connection issues, and environment/Git problems. Instead of sending arbitrary prompts straight to an LLM, Chatur AI grounds every answer in a curated knowledge base of troubleshooting tickets and verified official documentation:
+
+- **Zero-hallucination escalation gate:** Unrelated questions or unknown errors are rejected locally with **`No matching ticket found—escalate to L2.`** without calling Groq or MCP.
+- **Structured L1 output:** Every matched issue is answered in a consistent **Cause → Fix → Next Step** format with source links, copy-to-clipboard support, and clickable follow-up questions.
+- **Offline-friendly resilience:** If Groq or the documentation MCP servers are unavailable (or no `GROQ_API_KEY` is configured), Chatur AI automatically falls back to the matched local ticket resolution with a visible notice.
+- **Sanitized input handling:** Supports pasted error messages as well as `.txt` / `.log` uploads (UTF-8, up to 64 KB) with best-effort redaction of API keys, auth headers, tokens, and email addresses.
+
+> **Note:** The included 20 tickets (`dataset/ticket_001.txt`–`ticket_020.txt`) are synthetic troubleshooting examples for demonstration, not production customer logs.
+
+---
+
+## How Does This Work?
+
+```text
+User Query / .txt or .log Upload
+        │
+        ▼
+1. Greeting & Redaction Gate
+   ├── Greeting ("Hi", "Hello", ...) ──► Local welcome reply (no API calls)
+   └── Error / Log ──► Best-effort secret & email redaction
+        │
+        ▼
+2. Local Ticket Retrieval (Sentence Transformers + Signature Gate)
+   ├── Matches exact title / error signature (cosine distance ≤ 0.70)
+   │   or natural-language paraphrase (cosine distance ≤ 0.55)
+   └── No qualifying match ──► "No matching ticket found—escalate to L2."
+        │
+        ▼
+3. Official Documentation Retrieval via MCP
+   ├── learn.microsoft.com URLs ──► Microsoft Learn MCP (Streamable HTTP)
+   └── Other allowlisted URLs / fallback ──► Local FastMCP stdio server
+        │
+        ▼
+4. Grounded Response Generation (Groq)
+   └── Combines sanitized query + matched ticket + docs excerpt
+       ──► Outputs ### Cause, ### Fix, ### Next Step + Related Questions
+```
+
+1. **Greeting & Redaction:** Simple greetings receive an instant local response. Error inputs pass through `redact()` to mask common secrets (`authorization`, `api_key`, `password`, `token`, `gsk_`/`sk-`/`tvly-` keys) and email addresses before retrieval or LLM inference.
+2. **Dense Vector + Signature Retrieval:** Ticket titles, aliases, and error messages are embedded locally using `sentence-transformers/all-MiniLM-L6-v2` (384-dimensional unit vectors stored in `ticket_index.json`). Retrieval requires both an explicit signature/paraphrase/title gate (plus HTTP context checks for HTTP status tickets) and a cosine distance check before selecting the closest ticket.
+3. **Allowlisted MCP Documentation Fetch:** For a matched ticket, the MCP client fetches an excerpt from that ticket's curated `Source` URL. Microsoft Learn URLs first query the remote Microsoft Learn MCP endpoint (`https://learn.microsoft.com/api/mcp`); other URLs (and Microsoft Learn fallbacks) run through the bundled local `FastMCP` stdio server (`final.py --docs-server`), which strictly enforces an HTTPS allowlist derived from `dataset/ticket_*.txt`.
+4. **Grounded Groq Triage:** Groq's `openai/gpt-oss-120b` receives only the sanitized query excerpt, the matched ticket, and the bounded documentation excerpt, returning **Cause**, **Fix**, and **Next Step** sections.
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
 |---|---|
-| `vec_chroma.py` | Existing Streamlit UI integrated with triage |
-| `dataset/ticket_001.txt` through `ticket_020.txt` | 20 synthetic troubleshooting notes |
-| `ingest.py` | Build a local TF-IDF vector index |
-| `ticket_index.json` | Prebuilt index (rebuild whenever the dataset changes) |
-| `retrieval.py` | Signature filtering, cosine distance, refusal, best-effort redaction |
-| `mcp_client.py` | Microsoft Learn Streamable HTTP and local stdio MCP client |
-| `docs_server.py` | MCP tool that retrieves curated official documentation |
-| `triage.py` | Grounded Groq generation, fallbacks and related questions |
+| **Frontend UI** | [Streamlit](https://streamlit.io/) (`>=1.57,<2`) with custom CSS & session chat history |
+| **Embeddings & Local RAG** | [Sentence Transformers](https://www.sbert.net/) (`sentence-transformers/all-MiniLM-L6-v2`, 384-dim CPU inference) |
+| **LLM Inference** | [Groq Python SDK](https://console.groq.com/) (`openai/gpt-oss-120b`) |
+| **Documentation Tooling** | [MCP Python SDK](https://pypi.org/project/mcp/1.29.0/) (`mcp==1.29.0`: Streamable HTTP client & `FastMCP` stdio server) |
+| **HTTP Client** | [HTTPX](https://www.python-httpx.org/) (`>=0.27,<1`) |
+| **Config & Testing** | `python-dotenv`, Python `unittest` (with `unittest.mock`) |
+
+---
+
+## Project Structure
+
+| File / Folder | Purpose |
+|---|---|
+| `final.py` | Single-file application containing dataset indexing, retrieval, local MCP server, MCP client, Groq triage, self-tests, and Streamlit UI |
+| `dataset/ticket_001.txt` – `ticket_020.txt` | 20 synthetic troubleshooting tickets with signatures, causes, fixes, next steps, and official doc URLs |
+| `chatur.png` | Sidebar mascot logo |
 | `requirements.txt` | Python dependencies |
-| `test_triage.py` | Offline retrieval and triage tests |
-| `.streamlit/config.toml` | Matching light theme |
-| `.env.example` | API key template (no actual key) |
+| `.streamlit/config.toml` | Streamlit theme configuration |
+| `.gitignore` | Excludes `.env`, `venv/`, `__pycache__/`, `ticket_index.json`, and `fonts/` |
+
+---
 
 ## Setup (Windows PowerShell)
-1. Extract `TechSupportBot.zip` in a new folder. This keeps the original chatbot intact.
-2. Open the extracted `TechSupportBot` directory in VS Code. Start a PowerShell terminal inside that directory.
-3. Use your existing Python 3.13 installation:
 
+### 1. Clone the repository
+```powershell
+git clone <your-repo-url>
+cd TechSupportBot
+```
+
+### 2. Create and populate the virtual environment
 ```powershell
 py -3.13 -m venv venv
 .\venv\Scripts\python.exe -m pip install --upgrade pip
 .\venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-You do not need to activate the environment if using the explicit interpreter path above. Alternatively, use `.\venv\Scripts\Activate.ps1` if permitted.
+*(Alternatively, activate the environment with `.\venv\Scripts\Activate.ps1` if PowerShell execution policy permits.)*
 
-4. Copy your existing project's `.env` file into the new folder, or create one from the example:
+### 3. Configure environment variables
+Create a `.env` file in the project root and add your Groq API key:
+```env
+GROQ_API_KEY=your_groq_api_key_here
+```
+> If `GROQ_API_KEY` is omitted, Chatur AI will still match tickets and display the local ticket resolution with a warning banner.
 
+### 4. Build the vector index & run offline tests
 ```powershell
-Copy-Item .env.example .env
+.\venv\Scripts\python.exe final.py --ingest
+.\venv\Scripts\python.exe final.py --self-test
+```
+> **Note:** Running `--ingest` or `--self-test` downloads `sentence-transformers/all-MiniLM-L6-v2` on first use and generates `ticket_index.json` (which is gitignored and auto-rebuilt whenever `dataset/ticket_*.txt` changes).
+
+### 5. Optional: Test live MCP documentation fetching (internet required)
+```powershell
+.\venv\Scripts\python.exe final.py --docs-test TICKET-001
+.\venv\Scripts\python.exe final.py --docs-test TICKET-010
 ```
 
-Replace the placeholder in `.env` with your existing Groq key. Never share the key. No Tavily or other search API key is required. If you leave the key blank, remove the placeholder value and the app can display local ticket fixes without Groq.
-
-5. Build the index and run offline tests:
-
+### 6. Launch the Streamlit app
 ```powershell
-.\venv\Scripts\python.exe ingest.py
-.\venv\Scripts\python.exe -m unittest -v
+.\venv\Scripts\python.exe -m streamlit run final.py
 ```
 
-6. Optional: check live documentation MCP (internet required):
+---
 
-```powershell
-.\venv\Scripts\python.exe mcp_client.py TICKET-001
-.\venv\Scripts\python.exe mcp_client.py TICKET-010
-```
+## Example Queries
 
-The first uses the bundled MCP server to retrieve Python documentation; the second tries Microsoft Learn first. It displays the provider, URL and a short excerpt. If a provider is blocked or unavailable, the chatbot will still show the local ticket and explain that the documentation was not fetched.
-
-7. Run your chatbot:
-
-```powershell
-.\venv\Scripts\python.exe -m streamlit run vec_chroma.py
-```
-
-## Demonstration questions
-| Query | Expected |
+| Query | Expected Behavior |
 |---|---|
-| Hi | Greeting without search |
-| ModuleNotFoundError: No module named 'pandas' | TICKET-001 |
-| ImportError: cannot import name ClientSession | TICKET-002 |
-| HTTP 429 Too Many Requests | TICKET-015 |
-| Activate.ps1 cannot be loaded because running scripts is disabled | TICKET-010 |
-| Port 8501 already in use | TICKET-019 |
-| Industrial PLC controller fault E782 | Exact escalation message |
-| Explain OOPS concept | Exact escalation message (not a troubleshooting ticket) |
+| `Hi` | Local greeting without retrieval or API calls |
+| `ModuleNotFoundError: No module named 'pandas'` | Matches `TICKET-001` |
+| `My database is not connecting` | Matches `TICKET-017` |
+| `HTTP 429 Too Many Requests` | Matches `TICKET-015` |
+| `Activate.ps1 cannot be loaded because running scripts is disabled` | Matches `TICKET-010` |
+| `Port 8501 already in use` | Matches `TICKET-019` |
+| `Industrial PLC controller fault E782` | Refuses with `No matching ticket found—escalate to L2.` |
+| `Explain OOPS concept` | Refuses with `No matching ticket found—escalate to L2.` |
 
-Click a related question to run another matching triage request. The full response has a copy icon; the greeting and refusal have no copy button. Source links identify whether documentation was actually fetched.
+---
 
-## Distance and threshold
-Cosine distance = 1 minus cosine similarity; smaller is closer. This implementation uses a candidate threshold of 0.95 **plus an error-signature gate**. It is not a percentage accuracy score. The threshold is a starting value for this small synthetic dataset, not a universal confidence value. Change `MAX_DISTANCE` in retrieval.py only after testing representative positive and negative cases. For new errors, add a ticket with the same field format, then run ingest.py again. The local MCP allowlist is read from the same curated dataset; do not accept untrusted ticket URLs.
+## Privacy & Safety Notes
 
-## UI preservation
-The gradient, right-aligned half-width light-blue bubble, transparent assistant area, hidden avatars, separate scrollable conversation and white input bar are preserved from the available uploaded Python file. Larger chat fonts, left-aligned black sidebar history, copy icon, clickable related questions and history are included. If you have a legitimately licensed local OpenAI Sans file, copy it to `fonts/OpenAISans-Regular.woff2`; it is optional and not bundled. The app otherwise uses the configured Streamlit font. Any later edits made only on your PC are not available in this archive.
-
-## Privacy and safety
-Do not paste API keys, tokens, production secrets, private source code or real customer information. Redaction is best effort, not a guarantee. The sanitized query excerpt is sent to Groq when configured. The MCP fetch only receives the fixed documentation URL, not the query. The bot provides suggestions and never executes troubleshooting commands, changes settings, or accesses systems. Chat history lives in the Streamlit session, not a ticketing backend.
-
-## Validation
-- All Python files compiled under CPython 3.13.5.
-- Seven offline unittest methods passed under CPython 3.13.5, including all 20 ticket examples, seven alternative errors, all 20 follow-up title matches, five escalation examples, mocked Groq/MCP success and failure, and a redaction test.
-- A real MCP SDK 1.29.0 local stdio handshake, tool discovery, and rejection of an unauthorized documentation URL passed under Python 3.12 in the build environment.
-- Full dependency installation and live Streamlit rendering under Windows/Python 3.13, Groq authentication and real documentation HTTP retrieval were not tested in the build environment. Run the commands above on your computer to verify these end-to-end.
-
-Documentation for the integration:
-- Microsoft Learn MCP: https://learn.microsoft.com/en-us/training/support/mcp-developer-reference
-- Streamlit containers: https://docs.streamlit.io/develop/api-reference/layout/st.container
-- MCP Python SDK: https://pypi.org/project/mcp/1.29.0/
-- Groq model: https://console.groq.com/docs/model/openai/gpt-oss-120b
+- Never paste production secrets, passwords, private source code, or real customer data.
+- Built-in `redact()` regex scrubbing is best-effort only.
+- The MCP documentation tool receives only the ticket's allowlisted `Source` URL—never the user's raw error log.
+- Chatur AI only suggests troubleshooting steps; it never executes commands or modifies your system.
