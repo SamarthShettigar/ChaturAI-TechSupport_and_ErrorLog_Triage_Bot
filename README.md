@@ -72,8 +72,8 @@ flowchart TD
 
 ### 1. Clone the repository
 ```powershell
-git clone <your-repo-url>
-cd TechSupportBot
+git clone https://github.com/SamarthShettigar/ChaturAI-TechSupport_and_ErrorLog_Triage_Bot.git
+cd ChaturAI-TechSupport_and_ErrorLog_Triage_Bot
 ```
 
 ### 2. Create and populate the virtual environment
